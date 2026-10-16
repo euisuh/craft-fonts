@@ -179,6 +179,13 @@ fn covers(script: &str, text: &str) {
 }
 
 #[test]
+fn korean_fonts_cover_syllables_and_ime_jamo() {
+    let mut text: String = (0xAC00..=0xD7A3).filter_map(char::from_u32).collect();
+    text.push_str("ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789");
+    covers("Hang", &text);
+}
+
+#[test]
 fn simplified_chinese_fonts_cover_chinese_text() {
     covers(
         "Hans",
