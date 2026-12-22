@@ -29,19 +29,22 @@ def main():
         codepoints.difference_update(map(ord, "\r\n\t"))
         if not codepoints:
             parser.error("corpus contains no characters to subset")
+        # HarfBuzz shapes Thai SARA AM as NIKHAHIT followed by SARA AA.
+        if 0x0E33 in codepoints:
+            codepoints.update((0x0E4D, 0x0E32))
         output = BytesIO()
 
         with TTFont(args.font, recalcTimestamp=False) as font:
             missing = codepoints - (font.getBestCmap() or {}).keys()
             if missing:
                 sample = ", ".join(f"U+{code:04X}" for code in sorted(missing)[:12])
-                parser.error(f"font lacks {len(missing)} corpus codepoints ({sample})")
+                parser.error(f"font lacks {len(missing)} required codepoints ({sample})")
             options = subset.Options(layout_features=["*"], name_IDs=["*"])
             subsetter = subset.Subsetter(options)
             subsetter.populate(unicodes=codepoints)
             subsetter.subset(font)
             if codepoints - (font.getBestCmap() or {}).keys():
-                parser.error("subset lost corpus coverage")
+                parser.error("subset lost required codepoint coverage")
             font.flavor = "woff2"
             font.save(output)
 

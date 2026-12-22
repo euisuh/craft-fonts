@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,37 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class FontSubsetTest(unittest.TestCase):
+    def test_thai_sara_am_shapes_like_the_source(self):
+        source = ROOT / "fonts/noto-sans-thai/NotoSansThai.ttf"
+        text = "น้ำ"
+
+        def shape(font):
+            return json.loads(subprocess.check_output([
+                "hb-shape", "--output-format=json", "--no-glyph-names", str(font), text,
+            ]))
+
+        with tempfile.TemporaryDirectory() as directory:
+            corpus = Path(directory) / "thai.txt"
+            output = Path(directory) / "thai.woff2"
+            sfnt = Path(directory) / "thai.ttf"
+            corpus.write_text(text, encoding="utf-8")
+            subprocess.run([
+                sys.executable, str(ROOT / "tools/font-subset.py"), str(source),
+                str(corpus), str(output), "--max-bytes", "32768",
+            ], check=True, capture_output=True)
+            with TTFont(output) as font:
+                font.flavor = None
+                font.save(sfnt)
+
+            expected, actual = shape(source), shape(sfnt)
+            self.assertEqual(len(actual), 4)
+            self.assertTrue(all(glyph["g"] != 0 for glyph in actual), actual)
+            # Subsetting renumbers glyph IDs, so compare clusters and positions.
+            for run in (expected, actual):
+                for glyph in run:
+                    del glyph["g"]
+            self.assertEqual(actual, expected)
+
     def test_corpus_coverage_and_budget(self):
         source = ROOT / "fonts/biz-ud-pgothic/BIZUDPGothic-Regular.ttf"
         with tempfile.TemporaryDirectory() as directory:

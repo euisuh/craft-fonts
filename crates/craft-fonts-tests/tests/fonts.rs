@@ -4,10 +4,39 @@ use craft_fonts::{FONTS, Font, for_script};
 use sha2::{Digest, Sha256};
 use skrifa::raw::TableProvider;
 use skrifa::{FontRef, MetadataProvider, Tag, string::StringId};
+use std::collections::BTreeSet;
+use std::path::Path;
 
 fn bytes(f: &Font) -> Vec<u8> {
     std::fs::read(craft_fonts_tests::repo_root().join(f.file))
         .unwrap_or_else(|e| panic!("{}: {e}", f.file))
+}
+
+#[test]
+fn every_bundled_font_is_listed_in_the_manifest() {
+    let root = craft_fonts_tests::repo_root();
+    let mut pending = vec![root.join("fonts")];
+    let mut discovered = BTreeSet::new();
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|extension| {
+                ["ttf", "otf", "ttc", "otc", "woff", "woff2"]
+                    .iter()
+                    .any(|expected| extension.eq_ignore_ascii_case(expected))
+            }) {
+                discovered.insert(path.strip_prefix(&root).unwrap().to_owned());
+            }
+        }
+    }
+    let listed = FONTS
+        .iter()
+        .map(|font| Path::new(font.file).to_owned())
+        .collect();
+    assert_eq!(discovered, listed);
 }
 
 #[test]

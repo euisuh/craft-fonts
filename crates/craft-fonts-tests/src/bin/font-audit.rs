@@ -94,15 +94,17 @@ fn sha256(bytes: &[u8]) -> String {
 fn verify_licence(font: &Entry, bytes: &[u8]) -> Result<(&'static str, &'static str), String> {
     let pin = include_str!("licence-pins.txt").lines().find_map(|line| {
         let mut fields = line.split_whitespace();
-        let (Some(path), Some(url), Some(digest), None) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
-        else {
+        let (Some(source), Some(path), Some(url), Some(digest), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
             return None;
         };
-        (font.licence_file == path
-            && pinned_source(url)
-            && font.source.split('/').take(6).eq(url.split('/').take(6)))
-        .then_some((url, digest))
+        (font.source == source && font.licence_file == path && pinned_source(url))
+            .then_some((url, digest))
     });
     let Some((url, digest)) = pin else {
         return Err(format!(
@@ -222,6 +224,21 @@ mod tests {
         assert!(verify_licence(&gothic.entry, &gothic.licence_bytes().unwrap()).is_ok());
         assert!(verify_licence(&gothic.entry, b"SIL OPEN FONT LICENSE Version 1.1").is_err());
         assert!(verify_licence(&gothic.entry, &mincho.licence_bytes().unwrap()).is_err());
+    }
+
+    #[test]
+    fn rejects_an_unapproved_font_at_the_same_revision() {
+        let asset = select_checkout(Some(&craft_fonts_tests::repo_root()), true, |_| true)
+            .unwrap()
+            .into_iter()
+            .find(|a| a.entry.family == "BIZ UDMincho")
+            .unwrap();
+        let licence = asset.licence_bytes().unwrap();
+        let mut font = asset.entry;
+        let (revision, _) = font.source.split_once("/ofl/").unwrap();
+        font.source = format!("{revision}/ofl/anotherfamily/AnotherFamily.ttf");
+        assert!(pinned_source(&font.source));
+        assert!(verify_licence(&font, &licence).is_err());
     }
 
     #[test]

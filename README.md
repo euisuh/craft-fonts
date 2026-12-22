@@ -64,6 +64,9 @@ cargo run --locked -p craft-fonts-tests --bin font-audit -- --sbom . > fonts.cdx
 
 Pass the path to any craft-fonts checkout. The audit prints each font's licence, licence file,
 and pinned artifact URL. It checks SHA-256 values for each font and its complete upstream licence.
+Each approved artifact URL has its own entry in the audit's
+[`licence-pins.txt`](crates/craft-fonts-tests/src/bin/licence-pins.txt), including styles that
+share a licence. Workspace tests check that every bundled font appears in the manifest.
 The optional upstream check uses `curl` to compare both files byte for byte with their pinned
 sources. CI runs the upstream command.
 
@@ -81,12 +84,19 @@ a UTF-8 corpus, a new output path and a download budget in bytes.
 python -m pip install -r tools/requirements-font-subset.txt
 python tools/font-subset.py fonts/biz-ud-pgothic/BIZUDPGothic-Regular.ttf \
     ui-corpus.txt ui.woff2 --max-bytes 131072
-python -m unittest discover -s tools
 ```
 
 The CLI requires cmap coverage for every distinct corpus codepoint except tabs and line breaks.
+For Thai SARA AM (U+0E33), it also retains the two codepoints required by
+[HarfBuzz's Thai shaper](https://github.com/harfbuzz/harfbuzz/blob/main/src/hb-ot-shaper-thai.cc#L260-L273).
 It retains OpenType layout features for the subset and writes the WOFF2 only if it fits the
 budget. Include all text variants needed by the site and keep the source font's licence with
 the subset. Check any Reserved Font Names before publishing a modified font.
+
+## Compare font versions
+
+Generate a standalone HTML report with side-by-side HarfBuzz renders, missing-glyph counts
+and glyph positions for Arabic, Japanese, Latin, Simplified Chinese and Thai samples.
+See [the visual comparison guide](docs/font-comparison.md) for setup and examples.
 
 Code is MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`); each font keeps its own licence.
