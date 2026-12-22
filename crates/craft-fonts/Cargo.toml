@@ -12,5 +12,17 @@ publish = false
 # Compile every font in the manifest into the binary (about 40 MB).
 embed = []
 
+[dependencies]
+cap-primitives = "4.0.3"
+
+[build-dependencies]
+cap-primitives = "4.0.3"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(unix)'.build-dependencies]
+libc = "0.2"
+
 [lints]
 workspace = true

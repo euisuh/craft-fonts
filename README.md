@@ -62,8 +62,24 @@ cargo run --locked -p craft-fonts-tests --bin font-audit -- --upstream .
 ```
 
 Pass the path to any craft-fonts checkout. The audit prints each font's licence, licence file,
-and pinned artifact URL. It checks local SHA-256 values and the presence of the OFL 1.1 licence
-text. The optional upstream check uses `curl` to download each pinned artifact and compare its
-bytes with the local font. CI runs both checks through the upstream command.
+and pinned artifact URL. It checks SHA-256 values for each font and its complete upstream licence.
+The optional upstream check uses `curl` to compare both files byte for byte with their pinned
+sources. CI runs the upstream command.
+
+## Subset a font for the web
+
+Install `fonttools[woff]==4.62.1` in a Python 3.12+ virtual environment. Give the CLI a source font,
+a UTF-8 corpus, a new output path and a download budget in bytes.
+
+```sh
+python tools/font-subset.py fonts/biz-ud-pgothic/BIZUDPGothic-Regular.ttf \
+    ui-corpus.txt ui.woff2 --max-bytes 131072
+python -m unittest discover -s tools
+```
+
+The CLI requires cmap coverage for every distinct corpus codepoint except tabs and line breaks.
+It retains OpenType layout features for the subset and writes the WOFF2 only if it fits the
+budget. Include all text variants needed by the site and keep the source font's licence with
+the subset. Check any Reserved Font Names before publishing a modified font.
 
 Code is MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`); each font keeps its own licence.

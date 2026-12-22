@@ -2,7 +2,9 @@
 
 Every font in `fonts/`, with its source and licence. The files are byte-identical to the pinned
 upstream artifacts. CI runs `font-audit --upstream` to compare them byte for byte using the
-commit-pinned artifact URLs in `fonts/manifest.txt`.
+commit-pinned artifact URLs in `fonts/manifest.txt`. It also compares complete licences against
+`crates/craft-fonts-tests/src/bin/licence-pins.txt`. The BIZ UDPGothic licence identifies the Gothic
+project authors in its copyright line. Its parenthetical link to Mincho is an upstream typo.
 
 | File | Family / style | Author | Source (pinned) | Licence |
 |---|---|---|---|---|

@@ -37,6 +37,8 @@ pub enum ManifestError {
     EmptyField { line: usize, field: &'static str },
     /// The SHA-256 is not 64 lower-case hex digits.
     BadSha256 { line: usize },
+    /// A script code is empty or does not use four ASCII letters in title case.
+    BadScript { line: usize },
     /// The manifest exceeds the byte budget.
     TooLarge,
     /// The manifest contains too many entries.
@@ -55,6 +57,10 @@ impl std::fmt::Display for ManifestError {
             Self::EmptyField { line, field } => {
                 write!(f, "manifest line {line}: the {field} field is empty")
             }
+            Self::BadScript { line } => write!(
+                f,
+                "manifest line {line}: expected comma-separated script codes like Jpan"
+            ),
             Self::TooLarge => write!(f, "manifest exceeds {MAX_MANIFEST_BYTES} bytes"),
             Self::TooManyEntries => write!(f, "manifest exceeds {MAX_ENTRIES} entries"),
             Self::Duplicate { line } => write!(
@@ -140,15 +146,20 @@ pub fn parse_manifest(text: &str) -> Result<Vec<Entry>, ManifestError> {
         if !files.insert(*file) || !faces.insert((*family, *style)) {
             return Err(ManifestError::Duplicate { line });
         }
+        let scripts: Vec<_> = scripts.split(',').map(str::trim).collect();
+        if scripts.iter().any(|script| {
+            !matches!(
+                script.as_bytes(),
+                [b'A'..=b'Z', b'a'..=b'z', b'a'..=b'z', b'a'..=b'z']
+            )
+        }) {
+            return Err(ManifestError::BadScript { line });
+        }
         out.push(Entry {
             family: (*family).to_string(),
             style: (*style).to_string(),
             file: (*file).to_string(),
-            scripts: scripts
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect(),
+            scripts: scripts.into_iter().map(str::to_owned).collect(),
             licence: (*licence).to_string(),
             licence_file: (*licence_file).to_string(),
             sha256: (*sha256).to_string(),

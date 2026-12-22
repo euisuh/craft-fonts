@@ -17,6 +17,7 @@ fn main() {
         .unwrap_or_else(|e| fail(&e.to_string()));
     let embed = std::env::var_os("CARGO_FEATURE_EMBED").is_some();
 
+    let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default());
     let mut src = String::from(
         "/// Every font in `fonts/manifest.txt`, in manifest order.\npub static FONTS: &[Font] = &[\n",
     );
@@ -39,13 +40,14 @@ fn main() {
     src.push_str("];\n");
     if embed {
         src.push_str("/// The bytes of each font in [`FONTS`], same order.\nstatic EMBEDDED: &[&[u8]] = &[\n");
-        for asset in &assets {
-            let path = asset.font_path();
+        let snapshots =
+            checkout::stage_fonts(&assets, &out_dir).unwrap_or_else(|e| fail(&e.to_string()));
+        for path in snapshots {
             let _ = writeln!(src, "    include_bytes!({:?}),", path.display().to_string());
         }
         src.push_str("];\n");
     }
-    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("manifest.rs");
+    let out = out_dir.join("manifest.rs");
     if let Err(e) = std::fs::write(&out, src) {
         fail(&format!("writing {}: {e}", out.display()));
     }

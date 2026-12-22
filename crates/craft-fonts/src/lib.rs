@@ -125,6 +125,29 @@ mod tests {
     }
 
     #[test]
+    fn rejects_empty_and_malformed_script_codes() {
+        for scripts in [
+            ",",
+            "Jpan,",
+            ",Latn",
+            "Jpan,,Latn",
+            "jpan",
+            "Latin",
+            "Jp4n",
+            "Épan",
+        ] {
+            let line = format!(
+                "A | B | f | {scripts} | OFL-1.1 | l | {} | s",
+                "0".repeat(64)
+            );
+            assert_eq!(
+                parse_manifest(&line),
+                Err(ManifestError::BadScript { line: 1 })
+            );
+        }
+    }
+
+    #[test]
     fn a_missing_checkout_is_an_error() {
         assert!(matches!(
             load(Path::new("/nonexistent/craft-fonts")),

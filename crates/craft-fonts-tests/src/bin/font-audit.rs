@@ -1,3 +1,4 @@
+use craft_fonts::Entry;
 use craft_fonts::checkout::select_checkout;
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
@@ -28,17 +29,15 @@ fn audit(dir: &Path, upstream: bool) -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("{file}: expected a pinned raw GitHub artifact URL").into());
         }
         let bytes = asset.font_bytes()?;
-        let digest = Sha256::digest(&bytes);
-        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-        if hex != font.sha256 {
+        if sha256(&bytes) != font.sha256 {
             return Err(format!("{file}: SHA-256 mismatch").into());
         }
-        let licence = String::from_utf8(asset.licence_bytes()?)?;
-        if font.licence != "OFL-1.1" || !licence.contains("SIL OPEN FONT LICENSE Version 1.1") {
-            return Err(format!("{file}: expected OFL-1.1 text in {}", font.licence_file).into());
-        }
+        let licence_bytes = asset.licence_bytes()?;
+        let licence_url = verify_licence(font, &licence_bytes)?;
         if upstream {
             compare_upstream(&font.source, &bytes).map_err(|error| format!("{file}: {error}"))?;
+            compare_upstream(licence_url, &licence_bytes)
+                .map_err(|error| format!("{}: {error}", font.licence_file))?;
         }
         println!(
             "{file} | {} | {} | {}",
@@ -46,6 +45,41 @@ fn audit(dir: &Path, upstream: bool) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     Ok(())
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn verify_licence(font: &Entry, bytes: &[u8]) -> Result<&'static str, String> {
+    let pin = include_str!("licence-pins.txt").lines().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        let (Some(path), Some(url), Some(digest), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return None;
+        };
+        (font.licence_file == path
+            && pinned_source(url)
+            && font.source.split('/').take(6).eq(url.split('/').take(6)))
+        .then_some((url, digest))
+    });
+    let Some((url, digest)) = pin else {
+        return Err(format!(
+            "{}: no licence pin for {}",
+            font.file, font.licence_file
+        ));
+    };
+    if font.licence != "OFL-1.1" || sha256(bytes) != digest {
+        return Err(format!(
+            "{}: licence differs from pinned OFL-1.1 text",
+            font.licence_file
+        ));
+    }
+    Ok(url)
 }
 
 fn pinned_source(url: &str) -> bool {
@@ -110,7 +144,7 @@ fn compare_upstream(url: &str, local: &[u8]) -> io::Result<()> {
     }
     if downloaded != local {
         return Err(io::Error::other(
-            "font differs from pinned upstream artifact",
+            "file differs from pinned upstream artifact",
         ));
     }
     Ok(())
@@ -134,6 +168,23 @@ mod tests {
         assert!(!pinned_source(
             "https://raw.githubusercontent.com/google/fonts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/../font.ttf"
         ));
+    }
+
+    #[test]
+    fn rejects_truncated_and_swapped_licences() {
+        let assets =
+            select_checkout(Some(&craft_fonts_tests::repo_root()), true, |_| true).unwrap();
+        let gothic = assets
+            .iter()
+            .find(|a| a.entry.family == "BIZ UDPGothic")
+            .unwrap();
+        let mincho = assets
+            .iter()
+            .find(|a| a.entry.family == "BIZ UDMincho")
+            .unwrap();
+        assert!(verify_licence(&gothic.entry, &gothic.licence_bytes().unwrap()).is_ok());
+        assert!(verify_licence(&gothic.entry, b"SIL OPEN FONT LICENSE Version 1.1").is_err());
+        assert!(verify_licence(&gothic.entry, &mincho.licence_bytes().unwrap()).is_err());
     }
 
     #[test]

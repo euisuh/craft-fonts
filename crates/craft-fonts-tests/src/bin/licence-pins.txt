@@ -1,0 +1,6 @@
+fonts/biz-ud-mincho/OFL.txt https://raw.githubusercontent.com/google/fonts/63833b7d10bb1f86a8f0b91cba2d3ae1f68d1aa3/ofl/bizudmincho/OFL.txt ef0ed524b3bd012f37015e986809eed6f67905456ebfc1ebd7fcc2765282ee01
+fonts/biz-ud-pgothic/OFL.txt https://raw.githubusercontent.com/googlefonts/morisawa-biz-ud-gothic/18934af56b9c003ca58c54bffbf226848cb11032/OFL.txt e753d7155d53c747d037a445e584c8ecfca6dd79846db610417e282a736b28bc
+fonts/noto-sans-arabic/OFL.txt https://raw.githubusercontent.com/google/fonts/7085eb89a950e85db5b166b7a58d414544b4140c/ofl/notosansarabic/OFL.txt 07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96
+fonts/noto-sans-cjk-sc/OFL.txt https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/LICENSE 6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2
+fonts/noto-sans-thai/OFL.txt https://raw.githubusercontent.com/google/fonts/8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5/ofl/notosansthai/OFL.txt 2e98fd23a52d253db8612cd5942c8f2ff4111b21d2367050fdca91d8ccc374a0
+fonts/shippori-mincho/OFL.txt https://raw.githubusercontent.com/google/fonts/9710da1eacb3be272583c3224dcb70f9da6eadbb/ofl/shipporimincho/OFL.txt 41fba056279be5f45ff9a99e44b7b53897b42732f5806d8e666e0ab49ac6bd38

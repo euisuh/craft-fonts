@@ -1,10 +1,12 @@
-//! Checked checkout access shared with dependency-free downstream build scripts.
+//! Checked checkout access shared with downstream build scripts.
 
 use crate::parse::{Entry, ManifestError, parse_manifest};
-use std::collections::HashSet;
+use cap_primitives::ambient_authority;
+use cap_primitives::fs::{FollowSymlinks, OpenOptions, open, open_ambient_dir, open_dir_nofollow};
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 
 /// Maximum combined size of the manifest's font files.
 pub const MAX_FONT_BYTES: u64 = 64 * 1024 * 1024;
@@ -36,30 +38,66 @@ impl std::fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-/// A manifest entry with checked asset paths.
+/// A manifest entry with confined handles to its checked files.
 #[derive(Debug)]
 pub struct Asset {
     /// The manifest entry.
     pub entry: Entry,
-    font_path: PathBuf,
-    licence_path: PathBuf,
-    font_size: u64,
+    font: CheckedFile,
+    licence: CheckedFile,
 }
 
 impl Asset {
-    /// Canonical path of the validated font file for build-time embedding.
-    pub fn font_path(&self) -> &Path {
-        &self.font_path
-    }
-
-    /// Read the font, bounded by the size observed during validation.
+    /// Read the opened font, bounded by the size observed during validation.
     pub fn font_bytes(&self) -> Result<Vec<u8>, LoadError> {
-        read_bounded(&self.font_path, self.font_size)
+        self.font.read(self.font.size)
     }
 
-    /// Read the licence, bounded to 64 KiB.
+    /// Read the opened licence, bounded to 64 KiB.
     pub fn licence_bytes(&self) -> Result<Vec<u8>, LoadError> {
-        read_bounded(&self.licence_path, MAX_LICENCE_BYTES)
+        self.licence.read(MAX_LICENCE_BYTES)
+    }
+}
+
+/// Write bounded font snapshots to the build's OUT_DIR for inclusion by rustc.
+pub fn stage_fonts(assets: &[Asset], out_dir: &Path) -> Result<Vec<PathBuf>, LoadError> {
+    assets
+        .iter()
+        .enumerate()
+        .map(|(i, asset)| {
+            let path = out_dir.join(format!("craft-font-{i}.bin"));
+            std::fs::write(&path, asset.font_bytes()?).map_err(|error| at(&path, error))?;
+            Ok(path)
+        })
+        .collect()
+}
+
+#[derive(Debug)]
+struct CheckedFile {
+    file: Mutex<File>,
+    path: PathBuf,
+    size: u64,
+}
+
+impl CheckedFile {
+    fn read(&self, limit: u64) -> Result<Vec<u8>, LoadError> {
+        let mut file = self
+            .file
+            .lock()
+            .map_err(|error| at(&self.path, io::Error::other(error.to_string())))?;
+        file.rewind().map_err(|error| at(&self.path, error))?;
+        let mut bytes = Vec::new();
+        (&mut *file)
+            .take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| at(&self.path, error))?;
+        if bytes.len() as u64 > limit {
+            return Err(invalid(
+                &self.path,
+                &format!("exceeds the {limit}-byte read limit"),
+            ));
+        }
+        Ok(bytes)
     }
 }
 
@@ -74,14 +112,16 @@ fn invalid(path: &Path, message: &str) -> LoadError {
     at(path, io::Error::new(io::ErrorKind::InvalidData, message))
 }
 
-fn regular_file(root: &Path, relative: &str) -> Result<(PathBuf, u64), LoadError> {
+fn regular_file(root: &File, relative: &str) -> Result<CheckedFile, LoadError> {
     let path = Path::new(relative);
     let tail = path
         .strip_prefix("fonts")
         .map_err(|_| invalid(path, "expected a path under fonts/"))?;
     if path.is_absolute()
         || relative.contains(['\\', ':'])
-        || relative.split('/').any(|part| part == "." || part == "..")
+        || relative
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".."))
         || !tail
             .components()
             .all(|part| matches!(part, Component::Normal(_)))
@@ -91,31 +131,31 @@ fn regular_file(root: &Path, relative: &str) -> Result<(PathBuf, u64), LoadError
             "expected a checkout-relative path under fonts/ without traversal",
         ));
     }
-    let joined = root.join(tail);
-    let resolved = joined.canonicalize().map_err(|error| at(&joined, error))?;
-    if !resolved.starts_with(root) {
-        return Err(invalid(&joined, "path resolves outside fonts/"));
+    let mut dirs = tail.components();
+    let name = dirs
+        .next_back()
+        .ok_or_else(|| invalid(path, "expected a file under fonts/"))?;
+    let mut parent = root.try_clone().map_err(|error| at(path, error))?;
+    for component in dirs {
+        parent = open_dir_nofollow(&parent, component.as_ref()).map_err(|error| at(path, error))?;
     }
-    let metadata = resolved.metadata().map_err(|error| at(&resolved, error))?;
+    let mut options = OpenOptions::new();
+    options.read(true)._cap_fs_ext_follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    {
+        use cap_primitives::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = open(&parent, name.as_ref(), &options).map_err(|error| at(path, error))?;
+    let metadata = file.metadata().map_err(|error| at(path, error))?;
     if !metadata.is_file() {
-        return Err(invalid(&resolved, "expected a regular file"));
+        return Err(invalid(path, "expected a regular file"));
     }
-    Ok((resolved, metadata.len()))
-}
-
-fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, LoadError> {
-    let file = File::open(path).map_err(|error| at(path, error))?;
-    let mut bytes = Vec::new();
-    file.take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| at(path, error))?;
-    if bytes.len() as u64 > limit {
-        return Err(invalid(
-            path,
-            &format!("exceeds the {limit}-byte read limit"),
-        ));
-    }
-    Ok(bytes)
+    Ok(CheckedFile {
+        file: Mutex::new(file),
+        path: path.to_owned(),
+        size: metadata.len(),
+    })
 }
 
 /// Validate a checkout before selecting fonts. An unset optional checkout returns an empty
@@ -132,44 +172,37 @@ pub fn select_checkout(
             Ok(Vec::new())
         };
     };
-    let dir = dir.canonicalize().map_err(|error| at(dir, error))?;
+    let checkout = open_ambient_dir(dir, ambient_authority()).map_err(|error| at(dir, error))?;
     let fonts = dir.join("fonts");
-    let root = fonts.canonicalize().map_err(|error| at(&fonts, error))?;
-    if root != fonts || !root.is_dir() {
-        return Err(invalid(
-            &fonts,
-            "expected a real fonts/ directory in the checkout",
-        ));
-    }
+    let root =
+        open_dir_nofollow(&checkout, Path::new("fonts")).map_err(|error| at(&fonts, error))?;
 
-    let (manifest, _) = regular_file(&root, "fonts/manifest.txt")?;
-    let text = String::from_utf8(read_bounded(
-        &manifest,
-        crate::parse::MAX_MANIFEST_BYTES as u64,
-    )?)
-    .map_err(|error| at(&manifest, io::Error::new(io::ErrorKind::InvalidData, error)))?;
+    let manifest = regular_file(&root, "fonts/manifest.txt")?;
+    let text = String::from_utf8(manifest.read(crate::parse::MAX_MANIFEST_BYTES as u64)?).map_err(
+        |error| {
+            at(
+                &manifest.path,
+                io::Error::new(io::ErrorKind::InvalidData, error),
+            )
+        },
+    )?;
     let entries = parse_manifest(&text).map_err(LoadError::Manifest)?;
-    let mut paths = HashSet::new();
     let mut remaining = MAX_FONT_BYTES;
     let mut selected = Vec::new();
     for entry in entries {
-        let (font_path, font_size) = regular_file(&root, &entry.file)?;
-        if !paths.insert(font_path.clone()) {
-            return Err(invalid(&font_path, "duplicate font file"));
-        }
+        let font = regular_file(&root, &entry.file)?;
         remaining = remaining
-            .checked_sub(font_size)
-            .ok_or_else(|| invalid(&font_path, "manifest fonts exceed 64 MiB in total"))?;
-        let (licence_path, licence_size) = regular_file(&root, &entry.licence_file)?;
-        if licence_size > MAX_LICENCE_BYTES {
-            return Err(invalid(&licence_path, "licence exceeds 64 KiB"));
+            .checked_sub(font.size)
+            .ok_or_else(|| invalid(&font.path, "manifest fonts exceed 64 MiB in total"))?;
+        let licence = regular_file(&root, &entry.licence_file)?;
+        if licence.size > MAX_LICENCE_BYTES {
+            return Err(invalid(&licence.path, "licence exceeds 64 KiB"));
         }
         if select(&entry) {
             selected.push(Asset {
                 entry,
-                font_path,
-                licence_path,
-                font_size,
+                font,
+                licence,
             });
         }
     }
@@ -292,6 +325,27 @@ mod tests {
         fs::rename(checkout.0.join("fonts"), checkout.0.join("elsewhere")).unwrap();
         symlink("elsewhere", checkout.0.join("fonts")).unwrap();
         assert!(matches!(checkout.all(), Err(LoadError::Io { .. })));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_does_not_reopen_replaced_checkout_paths() {
+        use std::os::unix::fs::symlink;
+        let checkout = Checkout::new();
+        checkout.manifest(&entry("A", "fonts/font.ttf", "fonts/OFL.txt"));
+        let assets = checkout.all().unwrap();
+
+        fs::rename(checkout.0.join("fonts"), checkout.0.join("original")).unwrap();
+        fs::create_dir(checkout.0.join("outside")).unwrap();
+        fs::write(checkout.0.join("outside/font.ttf"), b"evil").unwrap();
+        fs::write(checkout.0.join("outside/OFL.txt"), b"outside").unwrap();
+        symlink("outside", checkout.0.join("fonts")).unwrap();
+
+        let snapshots = stage_fonts(&assets, &checkout.0).unwrap();
+        assert_eq!(fs::read(&snapshots[0]).unwrap(), b"font");
+        assert_eq!(assets[0].licence_bytes().unwrap(), b"licence");
+        fs::write(checkout.0.join("original/font.ttf"), b"edit").unwrap();
+        assert_eq!(fs::read(&snapshots[0]).unwrap(), b"font");
     }
 
     #[test]
