@@ -19,10 +19,12 @@
     clippy::unreachable
 )]
 
+pub mod checkout;
 mod parse;
 
 use std::path::{Path, PathBuf};
 
+pub use checkout::LoadError;
 pub use parse::{Entry, ManifestError, parse_manifest};
 
 /// One font file from `fonts/manifest.txt`, known at compile time.
@@ -71,44 +73,13 @@ pub fn dir_from_env() -> Option<PathBuf> {
     dir.join("fonts/manifest.txt").is_file().then_some(dir)
 }
 
-/// Why fonts could not be loaded from a checkout.
-#[derive(Debug)]
-pub enum LoadError {
-    /// A file could not be read.
-    Io {
-        path: PathBuf,
-        error: std::io::Error,
-    },
-    /// The manifest is malformed.
-    Manifest(ManifestError),
-}
-
-impl std::fmt::Display for LoadError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Io { path, error } => write!(f, "reading {}: {error}", path.display()),
-            Self::Manifest(e) => e.fmt(f),
-        }
-    }
-}
-
-impl std::error::Error for LoadError {}
-
 /// Read the manifest of the checkout at `dir` and every font it lists, in manifest order.
 pub fn load(dir: &Path) -> Result<Vec<(Entry, Vec<u8>)>, LoadError> {
-    let manifest = dir.join("fonts/manifest.txt");
-    let text = std::fs::read_to_string(&manifest).map_err(|error| LoadError::Io {
-        path: manifest,
-        error,
-    })?;
-    let entries = parse_manifest(&text).map_err(LoadError::Manifest)?;
-    entries
+    checkout::select_checkout(Some(dir), true, |_| true)?
         .into_iter()
-        .map(|e| {
-            let path = dir.join(&e.file);
-            std::fs::read(&path)
-                .map(|bytes| (e, bytes))
-                .map_err(|error| LoadError::Io { path, error })
+        .map(|asset| {
+            let bytes = asset.font_bytes()?;
+            Ok((asset.entry, bytes))
         })
         .collect()
 }

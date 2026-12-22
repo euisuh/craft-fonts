@@ -23,7 +23,8 @@ CRAFT_FONTS_DIR=$PWD/../craft-fonts cargo build --release
   every font it lists.
 - **Set but not a checkout** (no manifest, missing file): the build prints a `cargo::warning` and
   carries on without craft-fonts, unless `CRAFT_FONTS_REQUIRED=1` is also set, which turns it
-  into a build error. Release workflows set both, so a release can't silently ship without them.
+  into a build error. Required builds also fail if the directory is unset, the manifest is empty,
+  or the selection matches no fonts. Release workflows set both variables.
 
 Use an **absolute** path (e.g. `CRAFT_FONTS_DIR=$PWD/../craft-fonts`): Cargo runs build scripts in
 the crate's own directory, so a relative path would resolve from there. `CRAFT_FONTS_DIR` is read by
@@ -32,60 +33,56 @@ the crate's own directory, so a relative path would resolve from there. `CRAFT_F
 ## The `build.rs` recipe
 
 Put this in the build script of the one crate that installs fonts (usually the UI or text crate).
-It has no dependencies; the manifest format is defined in `crates/craft-fonts/src/parse.rs`.
+Copy [`parse.rs`](../crates/craft-fonts/src/parse.rs) and
+[`checkout.rs`](../crates/craft-fonts/src/checkout.rs) beside the app's `build.rs`. Both use
+only the standard library. Checkout validation covers the manifest, fonts and licence paths.
+Files must resolve to regular files under the checkout's `fonts/` directory. The limits are
+64 KiB for the manifest, 128 entries, 64 MiB of fonts total and 64 KiB per licence. Duplicate
+font files or family/style pairs are rejected.
 
 ```rust
+mod parse;
+#[allow(dead_code)]
+mod checkout;
+
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
 fn main() {
     println!("cargo::rerun-if-env-changed=CRAFT_FONTS_DIR");
     println!("cargo::rerun-if-env-changed=CRAFT_FONTS_REQUIRED");
+    let dir = std::env::var_os("CRAFT_FONTS_DIR").map(PathBuf::from);
+    let required = std::env::var_os("CRAFT_FONTS_REQUIRED").as_deref()
+        == Some(std::ffi::OsStr::new("1"));
+    if let Some(dir) = &dir {
+        println!("cargo::rerun-if-changed={}", dir.join("fonts").display());
+    }
+    // Web builds embed only the UI font to stay within their size budget.
+    const WEB_FONTS: &[(&str, &str)] = &[("BIZ UDPGothic", "Regular")];
+    let wasm = std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "wasm32");
+    let assets = checkout::select_checkout(dir.as_deref(), required, |entry| {
+        !wasm || WEB_FONTS.contains(&(entry.family.as_str(), entry.style.as_str()))
+    });
     let mut src = String::from("pub static CRAFT_FONTS: &[CraftFont] = &[\n");
-    if let Some(dir) = std::env::var_os("CRAFT_FONTS_DIR").map(PathBuf::from) {
-        match craft_fonts(&dir) {
-            Ok(entries) => src.push_str(&entries),
-            Err(e) if std::env::var_os("CRAFT_FONTS_REQUIRED").is_some() => {
-                println!("cargo::error=CRAFT_FONTS_DIR={}: {e}", dir.display());
+    match assets {
+        Ok(assets) => {
+            for asset in assets {
+                let entry = &asset.entry;
+                let _ = writeln!(
+                    src,
+                    "    CraftFont {{ family: {:?}, style: {:?}, scripts: &{:?}, bytes: include_bytes!({:?}) }},",
+                    entry.family, entry.style, entry.scripts, asset.font_path().display().to_string(),
+                );
             }
-            Err(e) => println!("cargo::warning=building without craft-fonts: CRAFT_FONTS_DIR={}: {e}", dir.display()),
         }
+        Err(e) if required => panic!("craft-fonts: {e}"),
+        Err(e) => println!("cargo::warning=building without craft-fonts: {e}"),
     }
     src.push_str("];\n");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("craft_fonts.rs");
     if let Err(e) = std::fs::write(&out, src) {
         println!("cargo::error=writing {}: {e}", out.display());
     }
-}
-
-/// One `CraftFont { .. }` initialiser per manifest line.
-fn craft_fonts(dir: &std::path::Path) -> Result<String, String> {
-    let manifest = dir.join("fonts/manifest.txt");
-    println!("cargo::rerun-if-changed={}", manifest.display());
-    let text = std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
-    // Web builds have a size budget (e.g. Cloudflare's 25 MiB per file): embed only the UI font there.
-    const WEB_FONTS: &[(&str, &str)] = &[("BIZ UDPGothic", "Regular")];
-    let wasm = std::env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|a| a == "wasm32");
-    let mut out = String::new();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-        let f: Vec<&str> = line.split(" | ").map(str::trim).collect();
-        let [family, style, file, scripts, ..] = f.as_slice() else {
-            return Err(format!("malformed manifest line: {line}"));
-        };
-        if wasm && !WEB_FONTS.contains(&(*family, *style)) {
-            continue;
-        }
-        let path = dir.join(file).canonicalize().map_err(|e| format!("{file}: {e}"))?;
-        println!("cargo::rerun-if-changed={}", path.display());
-        let scripts: Vec<String> = scripts.split(',').map(|s| format!("{:?}", s.trim())).collect();
-        let _ = writeln!(
-            out,
-            "    CraftFont {{ family: {family:?}, style: {style:?}, scripts: &[{}], bytes: include_bytes!({:?}) }},",
-            scripts.join(", "),
-            path.display().to_string(),
-        );
-    }
-    Ok(out)
 }
 ```
 
@@ -114,9 +111,9 @@ app was built without craft-fonts. Code that uses it must work when it is empty.
   the app was built with craft-fonts.
 - **Document text engines:** register them as fallback faces for Japanese, after the document's
   requested font and the app's bundled fonts.
-- **Web (wasm32):** the recipe embeds only `BIZ UDPGothic Regular` (~4.5 MB); all four fonts are
-  ~24 MB, over typical per-file hosting limits. If the app's web build has a size check, measure
-  with `CRAFT_FONTS_DIR` set and shrink `WEB_FONTS` (even to empty) if it fails.
+- **Web (wasm32):** the recipe embeds only `BIZ UDPGothic Regular` (~4.5 MB); the full catalog is
+  ~40 MB, over typical per-file hosting limits. If the app's web build has a size check, measure
+  with `CRAFT_FONTS_DIR` set and adjust `WEB_FONTS` if it fails. Required web builds need at least one matching font.
 - Prefer `BIZ UDPGothic` for UI text and `Shippori Mincho` / `BIZ UDMincho` for serif document
   text.
 - Tests that assert on these fonts' glyphs must skip (not fail) when `CRAFT_FONTS` is empty, and
@@ -147,6 +144,9 @@ craft-fonts' `ATTRIBUTION.md`.
 ## Adding a font
 
 1. Put the file and its licence under `fonts/<family>/`, from a pinned upstream commit.
-2. Add a manifest line (with its SHA-256) and an `ATTRIBUTION.md` row.
+2. Add a manifest line with its SHA-256 and a raw GitHub artifact URL at a full commit SHA.
+   Add an `ATTRIBUTION.md` row.
 3. `cargo test --workspace`: `craft-fonts-tests` checks the checksum, licence, family name and,
    for Japanese fonts, coverage and vertical-text support. Add assertions for any new script.
+4. Run `cargo run --locked -p craft-fonts-tests --bin font-audit -- --upstream .`
+   to compare the bundled font bytes to the pinned source. CI runs the same command.

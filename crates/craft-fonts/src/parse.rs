@@ -2,6 +2,11 @@
 //! both, so it has no dependencies). Apps that read the manifest from their own `build.rs` can
 //! copy this file.
 
+use std::collections::HashSet;
+
+pub(crate) const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+const MAX_ENTRIES: usize = 128;
+
 /// One line of the manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -32,6 +37,12 @@ pub enum ManifestError {
     EmptyField { line: usize, field: &'static str },
     /// The SHA-256 is not 64 lower-case hex digits.
     BadSha256 { line: usize },
+    /// The manifest exceeds the byte budget.
+    TooLarge,
+    /// The manifest contains too many entries.
+    TooManyEntries,
+    /// A font file or family/style was already listed.
+    Duplicate { line: usize },
 }
 
 impl std::fmt::Display for ManifestError {
@@ -44,6 +55,12 @@ impl std::fmt::Display for ManifestError {
             Self::EmptyField { line, field } => {
                 write!(f, "manifest line {line}: the {field} field is empty")
             }
+            Self::TooLarge => write!(f, "manifest exceeds {MAX_MANIFEST_BYTES} bytes"),
+            Self::TooManyEntries => write!(f, "manifest exceeds {MAX_ENTRIES} entries"),
+            Self::Duplicate { line } => write!(
+                f,
+                "manifest line {line}: duplicate font file or family/style"
+            ),
             Self::BadSha256 { line } => write!(
                 f,
                 "manifest line {line}: sha256 must be 64 lower-case hex digits"
@@ -67,7 +84,12 @@ const FIELDS: [&str; 8] = [
 
 /// Parse the whole manifest. Blank lines and `#` comments are skipped; line numbers are 1-based.
 pub fn parse_manifest(text: &str) -> Result<Vec<Entry>, ManifestError> {
+    if text.len() > MAX_MANIFEST_BYTES {
+        return Err(ManifestError::TooLarge);
+    }
     let mut out = Vec::new();
+    let mut files = HashSet::new();
+    let mut faces = HashSet::new();
     for (i, raw) in text.lines().enumerate() {
         let line = i + 1;
         let trimmed = raw.trim();
@@ -111,6 +133,12 @@ pub fn parse_manifest(text: &str) -> Result<Vec<Entry>, ManifestError> {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         {
             return Err(ManifestError::BadSha256 { line });
+        }
+        if out.len() == MAX_ENTRIES {
+            return Err(ManifestError::TooManyEntries);
+        }
+        if !files.insert(*file) || !faces.insert((*family, *style)) {
+            return Err(ManifestError::Duplicate { line });
         }
         out.push(Entry {
             family: (*family).to_string(),

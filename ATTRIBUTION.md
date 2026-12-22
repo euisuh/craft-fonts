@@ -1,8 +1,8 @@
 # Font attribution
 
 Every font in `fonts/`, with its source and licence. The files are byte-identical to the pinned
-upstream sources (checked by `craft-fonts-tests`, which verifies each SHA-256 in
-`fonts/manifest.txt`).
+upstream artifacts. CI runs `font-audit --upstream` to compare them byte for byte using the
+commit-pinned artifact URLs in `fonts/manifest.txt`.
 
 | File | Family / style | Author | Source (pinned) | Licence |
 |---|---|---|---|---|

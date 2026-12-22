@@ -54,4 +54,16 @@ cargo test --workspace                       # all font assertions
 cargo test -p craft-fonts --features embed   # the embedded bytes match the files
 ```
 
+## Audit a checkout
+
+```sh
+cargo run --locked -p craft-fonts-tests --bin font-audit -- .
+cargo run --locked -p craft-fonts-tests --bin font-audit -- --upstream .
+```
+
+Pass the path to any craft-fonts checkout. The audit prints each font's licence, licence file,
+and pinned artifact URL. It checks local SHA-256 values and the presence of the OFL 1.1 licence
+text. The optional upstream check uses `curl` to download each pinned artifact and compare its
+bytes with the local font. CI runs both checks through the upstream command.
+
 Code is MIT OR Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`); each font keeps its own licence.

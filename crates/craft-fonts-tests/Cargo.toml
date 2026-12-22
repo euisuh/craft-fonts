@@ -10,10 +10,10 @@ publish = false
 
 [dependencies]
 craft-fonts = { path = "../craft-fonts" }
+sha2 = "0.11"
 
 [dev-dependencies]
 skrifa = "0.48"
-sha2 = "0.11"
 
 [lints]
 workspace = true
