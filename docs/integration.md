@@ -21,7 +21,7 @@ CRAFT_FONTS_DIR=$PWD/../craft-fonts cargo build --release
 - **Unset** (the default): nothing changes. The app uses its own bundled fonts and system fonts.
 - **Set to a craft-fonts checkout:** the app's `build.rs` reads `fonts/manifest.txt` and embeds
   every font it lists.
-- **Set but not a checkout** (no manifest, missing file): the build prints a `cargo::warning` and
+- **Set to an invalid checkout** (no manifest, missing file, or a selected font fails its SHA-256 check): the build prints a `cargo::warning` and
   carries on without craft-fonts, unless `CRAFT_FONTS_REQUIRED=1` is also set, which turns it
   into a build error. Required builds also fail if the directory is unset, the manifest is empty,
   or the selection matches no fonts. Release workflows set both variables.
@@ -40,13 +40,15 @@ The app still resolves no Git dependency on the font checkout.
 ```toml
 [build-dependencies]
 cap-primitives = "4.0.3"
+sha2 = "0.11"
 
 [target.'cfg(unix)'.build-dependencies]
 libc = "0.2"
 ```
 
 Checkout validation opens regular files through a confined directory handle, without following
-symlinks inside the checkout. Embedding uses bounded copies in Cargo's `OUT_DIR`. The limits are
+symlinks inside the checkout. Embedding verifies each selected font against its manifest SHA-256
+before writing a bounded copy to Cargo's `OUT_DIR`. The limits are
 64 KiB for the manifest, 128 entries, 64 MiB of fonts total and 64 KiB per licence. Duplicate
 font files or family/style pairs are rejected.
 
@@ -154,6 +156,11 @@ Packages built with craft-fonts must include each embedded font's licence file (
 `$CRAFT_FONTS_DIR/fonts/*/OFL.txt` into the package's licences, named after the family) and the
 app's `NOTICE` must say that builds made with `CRAFT_FONTS_DIR` embed the fonts listed in
 craft-fonts' `ATTRIBUTION.md`.
+
+To generate a CycloneDX 1.6 inventory of a pinned checkout, run
+`cargo run --locked -p craft-fonts-tests --bin font-audit -- --sbom . > fonts.cdx.json`
+from that checkout. It covers every font listed in the manifest, including any fonts omitted
+by the app's build selection.
 
 ## Adding a font
 

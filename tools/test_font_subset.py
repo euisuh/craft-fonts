@@ -18,7 +18,8 @@ class FontSubsetTest(unittest.TestCase):
             output = Path(directory) / "ui.woff2"
             command = [sys.executable, str(ROOT / "tools/font-subset.py"), str(source),
                        str(corpus), str(output), "--max-bytes"]
-            corpus.write_text("日本 A\n", encoding="utf-8")
+            # Split a multibyte character across the UTF-8 decoder's read boundary.
+            corpus.write_text("A" * (64 * 1024 - 1) + "日本 \t\r\n", encoding="utf-8")
 
             too_large = subprocess.run([*command, "1"], capture_output=True, text=True)
             self.assertNotEqual(too_large.returncode, 0)
@@ -42,4 +43,10 @@ class FontSubsetTest(unittest.TestCase):
             missing = subprocess.run([*command, "32768"], capture_output=True, text=True)
             self.assertNotEqual(missing.returncode, 0)
             self.assertIn("U+10FFFF", missing.stderr)
+            self.assertFalse(output.exists())
+
+            corpus.write_bytes(b"A" * (64 * 1024) + b"\xff")
+            invalid = subprocess.run([*command, "32768"], capture_output=True, text=True)
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn("utf-8", invalid.stderr)
             self.assertFalse(output.exists())

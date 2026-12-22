@@ -59,6 +59,7 @@ cargo test -p craft-fonts --features embed   # the embedded bytes match the file
 ```sh
 cargo run --locked -p craft-fonts-tests --bin font-audit -- .
 cargo run --locked -p craft-fonts-tests --bin font-audit -- --upstream .
+cargo run --locked -p craft-fonts-tests --bin font-audit -- --sbom . > fonts.cdx.json
 ```
 
 Pass the path to any craft-fonts checkout. The audit prints each font's licence, licence file,
@@ -66,12 +67,18 @@ and pinned artifact URL. It checks SHA-256 values for each font and its complete
 The optional upstream check uses `curl` to compare both files byte for byte with their pinned
 sources. CI runs the upstream command.
 
+`--sbom` checks the local files and emits a reproducible CycloneDX 1.6 JSON inventory of
+the checkout's bundled fonts. Each component records the font SHA-256, SPDX licence ID,
+licence path and SHA-256, and pinned upstream URLs for both files. It runs offline and
+emits a document only after all assets pass verification.
+
 ## Subset a font for the web
 
-Install `fonttools[woff]==4.62.1` in a Python 3.12+ virtual environment. Give the CLI a source font,
+Install the hash-locked FontTools and Brotli wheels in a CPython 3.12+ virtual environment. Give the CLI a source font,
 a UTF-8 corpus, a new output path and a download budget in bytes.
 
 ```sh
+python -m pip install -r tools/requirements-font-subset.txt
 python tools/font-subset.py fonts/biz-ud-pgothic/BIZUDPGothic-Regular.ttf \
     ui-corpus.txt ui.woff2 --max-bytes 131072
 python -m unittest discover -s tools

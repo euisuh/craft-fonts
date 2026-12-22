@@ -3,6 +3,7 @@
 use crate::parse::{Entry, ManifestError, parse_manifest};
 use cap_primitives::ambient_authority;
 use cap_primitives::fs::{FollowSymlinks, OpenOptions, open, open_ambient_dir, open_dir_nofollow};
+use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, Read, Seek};
 use std::path::{Component, Path, PathBuf};
@@ -48,9 +49,17 @@ pub struct Asset {
 }
 
 impl Asset {
-    /// Read the opened font, bounded by the size observed during validation.
+    /// Read the opened font within its size bound and verify its manifest SHA-256.
     pub fn font_bytes(&self) -> Result<Vec<u8>, LoadError> {
-        self.font.read(self.font.size)
+        let bytes = self.font.read(self.font.size)?;
+        let digest: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        if digest != self.entry.sha256 {
+            return Err(invalid(&self.font.path, "SHA-256 mismatch"));
+        }
+        Ok(bytes)
     }
 
     /// Read the opened licence, bounded to 64 KiB.
@@ -253,8 +262,24 @@ mod tests {
     fn entry(family: &str, file: &str, licence: &str) -> String {
         format!(
             "{family} | Regular | {file} | Jpan | OFL-1.1 | {licence} | {} | source\n",
-            "0".repeat(64)
+            "795ea3efa43d0872b63bf0067be97553b46983e4f075097669391e9d15388ecc"
         )
+    }
+
+    #[test]
+    fn load_and_staging_reject_same_size_corruption() {
+        let checkout = Checkout::new();
+        checkout.manifest(&entry("A", "fonts/font.ttf", "fonts/OFL.txt"));
+        let assets = checkout.all().unwrap();
+        assert_eq!(crate::load(&checkout.0).unwrap()[0].1, b"font");
+
+        fs::write(checkout.0.join("fonts/font.ttf"), b"edit").unwrap();
+        let load_error = crate::load(&checkout.0).unwrap_err();
+        let stage_error = stage_fonts(&assets, &checkout.0).unwrap_err();
+        for error in [load_error, stage_error] {
+            assert_eq!(error.to_string(), "fonts/font.ttf: SHA-256 mismatch");
+        }
+        assert!(!checkout.0.join("craft-font-0.bin").exists());
     }
 
     #[test]

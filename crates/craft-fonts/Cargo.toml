@@ -14,9 +14,11 @@ embed = []
 
 [dependencies]
 cap-primitives = "4.0.3"
+sha2 = "0.11"
 
 [build-dependencies]
 cap-primitives = "4.0.3"
+sha2 = "0.11"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

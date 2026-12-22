@@ -1,5 +1,6 @@
 use craft_fonts::Entry;
 use craft_fonts::checkout::select_checkout;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
 use std::path::Path;
@@ -8,9 +9,10 @@ use std::process::{Command, ExitCode, Stdio};
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let result = match args.as_slice() {
-        [dir] if dir != "--upstream" => audit(Path::new(dir), false),
-        [flag, dir] if flag == "--upstream" => audit(Path::new(dir), true),
-        _ => Err("usage: font-audit [--upstream] CHECKOUT".into()),
+        [dir] if dir != "--upstream" && dir != "--sbom" => audit(Path::new(dir), false, false),
+        [flag, dir] if flag == "--upstream" => audit(Path::new(dir), true, false),
+        [flag, dir] if flag == "--sbom" => audit(Path::new(dir), false, true),
+        _ => Err("usage: font-audit [--upstream | --sbom] CHECKOUT".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -21,7 +23,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn audit(dir: &Path, upstream: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn audit(dir: &Path, upstream: bool, sbom: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let mut components = Vec::new();
     for asset in select_checkout(Some(dir), true, |_| true)? {
         let font = &asset.entry;
         let file = &font.file;
@@ -29,20 +32,54 @@ fn audit(dir: &Path, upstream: bool) -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("{file}: expected a pinned raw GitHub artifact URL").into());
         }
         let bytes = asset.font_bytes()?;
-        if sha256(&bytes) != font.sha256 {
-            return Err(format!("{file}: SHA-256 mismatch").into());
-        }
         let licence_bytes = asset.licence_bytes()?;
-        let licence_url = verify_licence(font, &licence_bytes)?;
+        let (licence_url, licence_sha256) = verify_licence(font, &licence_bytes)?;
         if upstream {
             compare_upstream(&font.source, &bytes).map_err(|error| format!("{file}: {error}"))?;
             compare_upstream(licence_url, &licence_bytes)
                 .map_err(|error| format!("{}: {error}", font.licence_file))?;
         }
-        println!(
-            "{file} | {} | {} | {}",
-            font.licence, font.licence_file, font.source
-        );
+        if sbom {
+            components.push(json!({
+                "type": "file",
+                "bom-ref": file,
+                "name": file,
+                "hashes": [{"alg": "SHA-256", "content": font.sha256}],
+                "licenses": [{"license": {"id": font.licence}}],
+                "externalReferences": [
+                    {"type": "distribution", "url": font.source},
+                    {"type": "license", "url": licence_url, "hashes": [
+                        {"alg": "SHA-256", "content": licence_sha256}
+                    ]}
+                ],
+                "properties": [
+                    {"name": "craft-fonts:family", "value": font.family},
+                    {"name": "craft-fonts:style", "value": font.style},
+                    {"name": "craft-fonts:scripts", "value": font.scripts.join(",")},
+                    {"name": "craft-fonts:licence-file", "value": font.licence_file}
+                ]
+            }));
+        } else {
+            println!(
+                "{file} | {} | {} | {}",
+                font.licence, font.licence_file, font.source
+            );
+        }
+    }
+    if sbom {
+        use std::io::Write as _;
+        let mut stdout = io::stdout().lock();
+        serde_json::to_writer_pretty(
+            &mut stdout,
+            &json!({
+                "$schema": "https://cyclonedx.org/schema/bom-1.6.schema.json",
+                "bomFormat": "CycloneDX",
+                "specVersion": "1.6",
+                "version": 1,
+                "components": components
+            }),
+        )?;
+        writeln!(stdout)?;
     }
     Ok(())
 }
@@ -54,7 +91,7 @@ fn sha256(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn verify_licence(font: &Entry, bytes: &[u8]) -> Result<&'static str, String> {
+fn verify_licence(font: &Entry, bytes: &[u8]) -> Result<(&'static str, &'static str), String> {
     let pin = include_str!("licence-pins.txt").lines().find_map(|line| {
         let mut fields = line.split_whitespace();
         let (Some(path), Some(url), Some(digest), None) =
@@ -79,7 +116,7 @@ fn verify_licence(font: &Entry, bytes: &[u8]) -> Result<&'static str, String> {
             font.licence_file
         ));
     }
-    Ok(url)
+    Ok((url, digest))
 }
 
 fn pinned_source(url: &str) -> bool {
@@ -189,6 +226,6 @@ mod tests {
 
     #[test]
     fn bundled_checkout_passes_offline_audit() {
-        audit(&craft_fonts_tests::repo_root(), false).unwrap();
+        audit(&craft_fonts_tests::repo_root(), false, false).unwrap();
     }
 }

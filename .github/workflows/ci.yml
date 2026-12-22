@@ -31,5 +31,5 @@ jobs:
       - name: Test WOFF2 subsetting
         run: |
           python3 -m venv "$RUNNER_TEMP/font-subset"
-          "$RUNNER_TEMP/font-subset/bin/python" -m pip install 'fonttools[woff]==4.62.1'
+          "$RUNNER_TEMP/font-subset/bin/python" -m pip install -r tools/requirements-font-subset.txt
           "$RUNNER_TEMP/font-subset/bin/python" -m unittest discover -s tools

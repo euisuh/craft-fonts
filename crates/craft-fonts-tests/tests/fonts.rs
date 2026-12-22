@@ -3,7 +3,7 @@
 use craft_fonts::{FONTS, Font, for_script};
 use sha2::{Digest, Sha256};
 use skrifa::raw::TableProvider;
-use skrifa::{FontRef, MetadataProvider, string::StringId};
+use skrifa::{FontRef, MetadataProvider, Tag, string::StringId};
 
 fn bytes(f: &Font) -> Vec<u8> {
     std::fs::read(craft_fonts_tests::repo_root().join(f.file))
@@ -56,6 +56,90 @@ fn every_font_is_the_family_the_manifest_says() {
             "{}: name table has {names:?}, manifest says {:?}",
             f.file,
             f.family
+        );
+    }
+}
+
+#[test]
+fn every_font_matches_its_manifest_style_and_default_weight() {
+    for f in FONTS {
+        let data = bytes(f);
+        let font = FontRef::new(&data).unwrap_or_else(|e| panic!("{}: {e}", f.file));
+        assert!(
+            [
+                StringId::TYPOGRAPHIC_SUBFAMILY_NAME,
+                StringId::SUBFAMILY_NAME
+            ]
+            .into_iter()
+            .flat_map(|id| font.localized_strings(id))
+            .any(|name| name.to_string() == f.style),
+            "{}: expected subfamily {}",
+            f.file,
+            f.style
+        );
+
+        let expected_weight = match f.style {
+            "Regular" => 400,
+            "Bold" => 700,
+            style => panic!("{}: add an expected weight for {style}", f.file),
+        };
+        assert_eq!(
+            font.os2().unwrap().us_weight_class(),
+            expected_weight,
+            "{}",
+            f.file
+        );
+        if let Some(axis) = font
+            .axes()
+            .iter()
+            .find(|axis| axis.tag() == Tag::new(b"wght"))
+        {
+            assert_eq!(
+                axis.default_value(),
+                f32::from(expected_weight),
+                "{}",
+                f.file
+            );
+        }
+    }
+}
+
+#[test]
+fn font_sbom_is_reproducible_and_covers_every_manifest_font() {
+    let root = craft_fonts_tests::repo_root();
+    let generate = || {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_font-audit"))
+            .arg("--sbom")
+            .arg(&root)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output.stdout
+    };
+    let bytes = generate();
+    assert_eq!(bytes, generate());
+    let sbom: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(sbom["bomFormat"], "CycloneDX");
+    assert_eq!(sbom["specVersion"], "1.6");
+    let components = sbom["components"].as_array().unwrap();
+    assert_eq!(components.len(), FONTS.len());
+    for (component, font) in components.iter().zip(FONTS) {
+        assert_eq!(component["name"], font.file);
+        assert_eq!(component["hashes"][0]["content"], font.sha256);
+        assert_eq!(component["licenses"][0]["license"]["id"], font.licence);
+        assert_eq!(component["externalReferences"][0]["url"], font.source);
+        let licence = std::fs::read(root.join(font.licence_file)).unwrap();
+        let digest: String = Sha256::digest(licence)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(
+            component["externalReferences"][1]["hashes"][0]["content"],
+            digest
         );
     }
 }

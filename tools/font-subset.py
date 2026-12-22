@@ -22,10 +22,13 @@ def main():
         parser.error("provide a positive byte budget and a .woff2 output path")
 
     try:
-        characters = set(args.corpus.read_text(encoding="utf-8")) - set("\r\n\t")
-        if not characters:
+        codepoints = set()
+        with args.corpus.open(encoding="utf-8") as corpus:
+            while chunk := corpus.read(64 * 1024):
+                codepoints.update(map(ord, chunk))
+        codepoints.difference_update(map(ord, "\r\n\t"))
+        if not codepoints:
             parser.error("corpus contains no characters to subset")
-        codepoints = {ord(character) for character in characters}
         output = BytesIO()
 
         with TTFont(args.font, recalcTimestamp=False) as font:
